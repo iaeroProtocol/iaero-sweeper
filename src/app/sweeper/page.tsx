@@ -1684,7 +1684,7 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
       }
       return parts.join(' ').replace(/https?:\/\/\S+/g,'[read service]').slice(0,400);
     };
-    const isOperationBlocker=(e:any)=>!!e?.stopQueue||isProvenNotSubmitted(e)||isBlockNotFoundError(e)||/rate.?limit|429|timeout|timed out|HTTP request failed|failed to fetch|temporarily unavailable|runtime changed|missing a reviewed runtime pin|Native registry changed|Native factory registry is invalid|block not found|header not found|unknown block|Block at (?:number|hash) .* could not be found/i.test(failureText(e));
+    const isOperationBlocker=(e:any)=>!!e?.stopQueue||isProvenNotSubmitted(e)||isBlockNotFoundError(e)||/rate.?limit|429|timeout|timed out|HTTP request failed|failed to fetch|temporarily unavailable|runtime changed|missing a reviewed runtime pin|Native registry changed|Native factory registry is invalid/i.test(failureText(e));
     const assertWallet=async()=>{
       checkScope(captured);
       const [accounts,currentChain]=await Promise.all([walletClient.getAddresses(),walletClient.getChainId()]);
@@ -1845,14 +1845,17 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
           simBlock=sim.block.number;
           request={address:batch.address,abi:batch.abi,functionName:batch.functionName,args:batch.args};
         }else{
+          if(network===8453&&maxApprovalBlock!==undefined){
+            const tip=await publicClient.getBlockNumber();
+            simBlock=tip>=maxApprovalBlock?tip:maxApprovalBlock;
+          }
           const plan:SwapStep[]=rows.map(q=>({kind:RouterKind.AGGREGATOR,tokenIn:q.token.address,outToken:output,useAll:false,amountIn:q.token.amountToSwap,quotedIn:q.token.amountToSwap,quotedOut:q.quote.minimum,slippageBps:0,data:encodeAbiParameters([{type:'address'},{type:'bytes'}],[q.quote.transactionTo,q.quote.transactionData]),viaPermit2:false,permitSig:'0x',permitAmount:0n,permitDeadline:0n,permitNonce:0n}));
           request={address:config.swapper,abi:SWAPPER_ABI,functionName:'executePlanFromCallerAdvanced',args:[plan,account,{minTotalOut:rows.reduce((n,q)=>n+q.quote.minimum,0n),allowPartial:false}]};
-          const simulation=await publicClient.simulateContract({...request,account});
+          const simulation=await publicClient.simulateContract({...request,account,...(simBlock!==undefined?{blockNumber:simBlock}:{})});
           if(BigInt(simulation.result as bigint)<rows.reduce((n,q)=>n+q.quote.minimum,0n))throw new Error('The simulated output is below the reviewed minimum.');
         }
         await assertWallet();
-        const estimateBlock=simBlock??(network===8453?maxApprovalBlock:undefined);
-        const estimated=await publicClient.estimateContractGas({...request,account,...(estimateBlock!==undefined?{blockNumber:estimateBlock}:{})});
+        const estimated=await publicClient.estimateContractGas({...request,account,...(simBlock!==undefined?{blockNumber:simBlock}:{})});
         const gas=estimated*120n/100n;
         if(network===8453&&gas>16_000_000n)throw new Error('This batch is too large. Select fewer tokens and review again.');
         request.gas=gas;

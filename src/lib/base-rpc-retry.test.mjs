@@ -75,6 +75,21 @@ test('isTransactionNotFoundError and isTransientRpcError classify RPC lag vs con
 
   assert.equal(isTransientRpcError(Object.assign(new Error('rate limit'), { name: 'HttpRequestError' })), true);
   assert.equal(isTransientRpcError(new Error('HTTP request failed. Status: 429')), true);
+  assert.equal(isTransientRpcError(new Error('missing trie node')), true);
+  // Viem -32603 stripped ContractFunctionRevertedError (no raw/data/signature, non-revert reason):
+  assert.equal(
+    isTransientRpcError({ name: 'ContractFunctionRevertedError', reason: 'upstream node unavailable' }),
+    true
+  );
+  // Genuine EVM reverts (bare revert with raw:'0x' or execution reverted reason) stay non-transient:
+  assert.equal(
+    isTransientRpcError({ name: 'ContractFunctionRevertedError', raw: '0x', reason: 'revert' }),
+    false
+  );
+  assert.equal(
+    isTransientRpcError({ name: 'ContractFunctionRevertedError', reason: 'execution reverted: V2 factory' }),
+    false
+  );
   assert.equal(isTransientRpcError(new Error('V2 factory has no CL spacings')), false);
   assert.equal(isTransientRpcError({ code: 3, message: 'execution reverted: HTTP request failed' }), false);
 });

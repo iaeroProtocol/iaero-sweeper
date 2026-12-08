@@ -37,7 +37,7 @@ const TRANSIENT_RPC_NAMES = new Set([
 ]);
 
 const TRANSIENT_RPC_PATTERN =
-  /\bHTTP request failed\b|\b429\b|\brate.?limit|\btimed?\s*out\b|\bfailed to fetch\b|\bnetwork error\b|\bECONN|\bENOTFOUND\b|\bETIMEDOUT\b/i;
+  /\bHTTP request failed\b|\b429\b|\brate.?limit|\btimed?\s*out\b|\bfailed to fetch\b|\bnetwork error\b|\bECONN|\bENOTFOUND\b|\bETIMEDOUT\b|\binternal\s+(?:json-rpc\s+|server\s+)?error\b|\bmissing trie node\b|\bservice unavailable\b/i;
 
 const exhaustedErrors = new WeakSet();
 
@@ -97,6 +97,18 @@ export function isTransientRpcError(error) {
     if (typeof current === 'string') return TRANSIENT_RPC_PATTERN.test(current);
     if (typeof current !== 'object') return false;
     if (typeof current.name === 'string' && TRANSIENT_RPC_NAMES.has(current.name)) return true;
+    // Viem's getContractError converts JSON-RPC -32603 (InternalRpcError) into a
+    // ContractFunctionRevertedError with cause/data/raw/signature all undefined.
+    if (
+      current.name === 'ContractFunctionRevertedError' &&
+      current.data === undefined &&
+      current.raw === undefined &&
+      current.signature === undefined &&
+      typeof current.reason === 'string' &&
+      !/execution reverted/i.test(current.reason)
+    ) {
+      return true;
+    }
     for (const field of ['details', 'shortMessage', 'message', 'reason']) {
       const value = current[field];
       if (typeof value === 'string' && TRANSIENT_RPC_PATTERN.test(value)) return true;
@@ -120,7 +132,7 @@ async function retryMatching(fn, matches, delaysMs, markExhausted) {
     try {
       return await fn();
     } catch (error) {
-      if (attempt >= delays.length || !matches(error) || (markExhausted && wasBlockNotFoundExhausted(error))) {
+      if (attempt >= delays.length || !matches(error) || wasBlockNotFoundExhausted(error)) {
         if (markExhausted && error && typeof error === 'object' && delays.length > 0 && attempt >= delays.length && matches(error)) {
           exhaustedErrors.add(error);
         }
