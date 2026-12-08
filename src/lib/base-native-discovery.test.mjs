@@ -102,3 +102,73 @@ test('quoting pins a propagated lagged block, retries transient block-not-found,
  assert.equal(checked.block.number,tipNum);
  assert.equal(recheckTipRead,true);
 });
+test('viem BlockNotFoundError, lagged header reorg, allowFailure multicall retries, post-approval minBlockNumber, and pairCache eviction',async()=>{
+ const e=environment(),now=BigInt(Math.floor(Date.now()/1000)),tipNum=67674010n,lagNum=67674000n,approvalBlockNum=67674015n;
+ const tipBlock={number:tipNum,hash:'0x'+'aa'.repeat(32),timestamp:now};
+ const lagBlock={number:lagNum,hash:'0x'+'bb'.repeat(32),timestamp:now-2n};
+ const approvalBlock={number:approvalBlockNum,hash:'0x'+'cc'.repeat(32),timestamp:now};
+ const makeBlockNotFound=n=>Object.assign(new Error(`Block at number "${n}" could not be found.`),{name:'BlockNotFoundError',shortMessage:`Block at number "${n}" could not be found.`});
+
+ // A. Invalid snapshotLagBlocks rejects up front.
+ assert.throws(()=>createBaseNativeSweepSession(e.client,fixture.config,{snapshotLagBlocks:-1n}),/Invalid snapshot lag/);
+ assert.throws(()=>createBaseNativeSweepSession(e.client,fixture.config,{snapshotLagBlocks:10}),/Invalid snapshot lag/);
+
+ // B. Lagged block reorg between load() and end-of-quote getBlock() must reject with /snapshot changed/.
+ let lagBlockReads=0;
+ const reorgClient={
+  ...e.client,
+  getBlock:async req=>{
+   if(!req?.blockNumber)return tipBlock;
+   if(req.blockNumber===lagNum){lagBlockReads++;return lagBlockReads===1?lagBlock:{...lagBlock,hash:'0x'+'dd'.repeat(32)};}
+   return tipBlock;
+  },
+ };
+ await assert.rejects(createBaseNativeSweepSession(reorgClient,fixture.config,{retryDelaysMs:[0,0]}).quote(request),/snapshot changed/);
+
+ // C. Real viem BlockNotFoundError on getBlock() + allowFailure:true multicall failure entries retry cleanly,
+ //    and transient RPC error inside pair() evicts pairCache so the next quote on the same session recovers!
+ let failLagHeader=1,lagHeaderCalls=0,failMulticallEntry=1,multicallCalls=0,failPairRead=true,failApprovalHeader=2;
+ const hardenedClient={
+  ...e.client,
+  getBlock:async req=>{
+   if(!req?.blockNumber)return tipBlock;
+   if(req.blockNumber===lagNum){lagHeaderCalls++;if(failLagHeader>0){failLagHeader--;throw makeBlockNotFound(lagNum);}return lagBlock;}
+   if(req.blockNumber===approvalBlockNum){if(failApprovalHeader>0){failApprovalHeader--;throw makeBlockNotFound(approvalBlockNum);}return approvalBlock;}
+   return tipBlock;
+  },
+  readContract:async req=>{
+   if(failPairRead&&req.functionName==='getPool')throw Object.assign(new Error('HTTP request failed. Status: 429'),{name:'HttpRequestError'});
+   return e.client.readContract(req);
+  },
+  multicall:async req=>{
+   multicallCalls++;
+   if(failMulticallEntry>0){
+    failMulticallEntry--;
+    return req.contracts.map(()=>({status:'failure',error:Object.assign(new Error('ContractFunctionExecutionError'),{cause:{details:'block not found: 0x4089f63'}})}));
+   }
+   return e.client.multicall(req);
+  },
+ };
+ const session=createBaseNativeSweepSession(hardenedClient,fixture.config,{retryDelaysMs:[0,0]});
+ // First quote hits 429 in pair() -> must throw (NOT cache [] in pairCache).
+ await assert.rejects(session.quote(request),/429/);
+ // Recover RPC: same session re-discovers pools, retries allowFailure multicall lag, and succeeds at lagNum!
+ failPairRead=false;
+ const q=await session.quote(request);
+ assert(q);
+ assert.equal(q.proof.blockNumber,lagNum);
+ assert.equal(failLagHeader,0);
+ assert.equal(lagHeaderCalls,3);
+ assert.equal(failMulticallEntry,0);
+ assert.equal(multicallCalls,3);
+
+ // D. Post-approval recheckBaseNativeBatch with minBlockNumber > lagging tip resolves approvalBlock via retry on BlockNotFoundError,
+ //    and rejects stale recheck headers (>120s old).
+ const b=buildBaseNativeBatch([q],{account:user,deadline:now+250n});
+ const checked=await recheckBaseNativeBatch(hardenedClient,b,user,{retryDelaysMs:[0,0],minBlockNumber:approvalBlockNum});
+ assert.equal(checked.block.number,approvalBlockNum);
+ assert.equal(checked.block.hash,approvalBlock.hash);
+
+ const staleClient={...e.client,getBlock:async()=>({...tipBlock,timestamp:now-300n})};
+ await assert.rejects(recheckBaseNativeBatch(staleClient,b,user,{retryDelaysMs:[0,0]}),/header is stale/);
+});

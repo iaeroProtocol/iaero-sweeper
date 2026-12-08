@@ -13,6 +13,7 @@ import { bindSubmittedWalletRequest } from '@/lib/sweep-transaction-proof';
 import { acquireWalletWorkflow, createOwnedJournal, walletWorkflowKey, type WalletWorkflowLease } from '@/lib/wallet-workflow';
 import { createExecutionPriceReader } from '@/lib/sweep-execution-prices';
 import { runStockDisplayEstimates, stockDisplayValue, type StockDisplayEstimate } from '@/lib/stock-display-estimates';
+import { isBlockNotFoundError, withBlockNotFoundRetry, withPostReceiptRetry } from '@/lib/base-rpc-retry.mjs';
 import { 
   useAccount, 
   usePublicClient, 
@@ -1648,7 +1649,7 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
       if(!sameAddress(transaction.hash,hash)||transaction.chainId!==undefined&&transaction.chainId!==chainId)throw new Error('The transaction lookup does not match the saved hash or network.');
       const kind=isOriginal?'intent':pendingTransactionKind(record,transaction);
       const receipt=await publicClient.getTransactionReceipt({hash});
-      if(!record.createdBlock||receipt.blockNumber<BigInt(record.createdBlock)||receipt.transactionHash.toLowerCase()!==hash.toLowerCase()||(await publicClient.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw new Error('Transaction confirmation is not canonical yet.');
+      if(!record.createdBlock||receipt.blockNumber<BigInt(record.createdBlock)||receipt.transactionHash.toLowerCase()!==hash.toLowerCase()||(await withBlockNotFoundRetry(()=>publicClient.getBlock({blockNumber:receipt.blockNumber}))).hash!==receipt.blockHash)throw new Error('Transaction confirmation is not canonical yet.');
       if(kind==='intent'&&receipt.status==='success'&&approvalProof){
         const required=BigInt(approvalProof.reviewedAmount);
         const available=await publicClient.readContract({address:record.target,abi:ERC20_ABI,functionName:'allowance',args:[address,approvalProof.spender],blockNumber:receipt.blockNumber});
@@ -1683,7 +1684,7 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
       }
       return parts.join(' ').replace(/https?:\/\/\S+/g,'[read service]').slice(0,400);
     };
-    const isOperationBlocker=(e:any)=>!!e?.stopQueue||isProvenNotSubmitted(e)||/rate.?limit|429|timeout|timed out|HTTP request failed|failed to fetch|temporarily unavailable|runtime changed|missing a reviewed runtime pin|Native registry changed|Native factory registry is invalid/i.test(failureText(e));
+    const isOperationBlocker=(e:any)=>!!e?.stopQueue||isProvenNotSubmitted(e)||isBlockNotFoundError(e)||/rate.?limit|429|timeout|timed out|HTTP request failed|failed to fetch|temporarily unavailable|runtime changed|missing a reviewed runtime pin|Native registry changed|Native factory registry is invalid|block not found|header not found|unknown block|Block at (?:number|hash) .* could not be found/i.test(failureText(e));
     const assertWallet=async()=>{
       checkScope(captured);
       const [accounts,currentChain]=await Promise.all([walletClient.getAddresses(),walletClient.getChainId()]);
@@ -1724,13 +1725,13 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
           journal.update(record);
         }catch{/* A replacement without original hash/intent proof stays held. */}
       }});
-      const transaction=await publicClient.getTransaction({hash:receipt.transactionHash});
+      const transaction=await withPostReceiptRetry(()=>publicClient.getTransaction({hash:receipt.transactionHash}));
       if(!sameAddress(transaction.hash,receipt.transactionHash)||transaction.chainId!==undefined&&transaction.chainId!==network)throw new Error('Transaction confirmation does not match its hash or network.');
       if(sameAddress(receipt.transactionHash,hash)){
         record=bindSubmittedWalletRequest(record,transaction,hash);journal.update(record);
       }
       const kind=sameAddress(receipt.transactionHash,hash)?'intent':pendingTransactionKind(record,transaction);
-      if(receipt.blockNumber<BigInt(record.createdBlock!)||(await publicClient.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw new Error('Transaction confirmation changed. Check again.');
+      if(receipt.blockNumber<BigInt(record.createdBlock!)||(await withBlockNotFoundRetry(()=>publicClient.getBlock({blockNumber:receipt.blockNumber}))).hash!==receipt.blockHash)throw new Error('Transaction confirmation changed. Check again.');
       if(kind==='intent'&&receipt.status==='success'&&request.functionName==='approve'){
         const spender=request.args[0] as Address,required=BigInt(request.args[1]);
         const available=await publicClient.readContract({address:request.address,abi:ERC20_ABI,functionName:'allowance',args:[account,spender],blockNumber:receipt.blockNumber});
@@ -1813,7 +1814,8 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
           const batch=engine.buildBaseNativeBatch(rows.map(q=>q.quote.native!),{account,deadline:BigInt(Math.floor(Date.now()/1000)+240),minimums:rows.map(q=>q.quote.minimum)});
           await engine.simulateBaseNativeBatch(publicClient as unknown as BaseNativeClient,batch,{account,withApprovals:true});
         }
-        let approved=false;
+        let approved=false,maxApprovalBlock:bigint|undefined;
+        const noteApprovalBlock=(receipt:{blockNumber?:bigint})=>{if(typeof receipt.blockNumber==='bigint'&&(maxApprovalBlock===undefined||receipt.blockNumber>maxApprovalBlock))maxApprovalBlock=receipt.blockNumber;};
         for(const q of rows){
           await assertWallet();
           const spender=q.quote.native?engine!.BASE_NATIVE.router:config.swapper;
@@ -1825,8 +1827,8 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
           if(allowance<q.token.amountToSwap){
             setProgressStep(`Approve ${q.token.symbol} in your wallet…`);
             // Some ERC20s require zero before changing a nonzero allowance.
-            if(allowance>0n)await groupSend({address:q.token.address,abi:ERC20_ABI,functionName:'approve',args:[spender,0n]},`Reset ${q.token.symbol} approval`);
-            await groupSend({address:q.token.address,abi:ERC20_ABI,functionName:'approve',args:[spender,q.token.amountToSwap]},`Approve ${q.token.symbol}`);
+            if(allowance>0n)noteApprovalBlock(await groupSend({address:q.token.address,abi:ERC20_ABI,functionName:'approve',args:[spender,0n]},`Reset ${q.token.symbol} approval`));
+            noteApprovalBlock(await groupSend({address:q.token.address,abi:ERC20_ABI,functionName:'approve',args:[spender,q.token.amountToSwap]},`Approve ${q.token.symbol}`));
             approved=true;
           }
         }
@@ -1836,10 +1838,11 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
         }
         await assertWallet();
         if(rows.some(q=>Date.now()-q.quote.quotedAt>QUOTE_TTL_MS))throw new Error('Quotes expired. Review fresh quotes.');
-        let request:any,batch:any;
+        let request:any,batch:any,simBlock:bigint|undefined;
         if(engine){
           batch=engine.buildBaseNativeBatch(rows.map(q=>q.quote.native!),{account,deadline:BigInt(Math.floor(Date.now()/1000)+240),minimums:rows.map(q=>q.quote.minimum)});
-          await engine.simulateBaseNativeBatch(publicClient as unknown as BaseNativeClient,batch,{account,withApprovals:false});
+          const sim=await engine.simulateBaseNativeBatch(publicClient as unknown as BaseNativeClient,batch,{account,withApprovals:false,minBlockNumber:maxApprovalBlock});
+          simBlock=sim.block.number;
           request={address:batch.address,abi:batch.abi,functionName:batch.functionName,args:batch.args};
         }else{
           const plan:SwapStep[]=rows.map(q=>({kind:RouterKind.AGGREGATOR,tokenIn:q.token.address,outToken:output,useAll:false,amountIn:q.token.amountToSwap,quotedIn:q.token.amountToSwap,quotedOut:q.quote.minimum,slippageBps:0,data:encodeAbiParameters([{type:'address'},{type:'bytes'}],[q.quote.transactionTo,q.quote.transactionData]),viaPermit2:false,permitSig:'0x',permitAmount:0n,permitDeadline:0n,permitNonce:0n}));
@@ -1848,11 +1851,12 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
           if(BigInt(simulation.result as bigint)<rows.reduce((n,q)=>n+q.quote.minimum,0n))throw new Error('The simulated output is below the reviewed minimum.');
         }
         await assertWallet();
-        const estimated=await publicClient.estimateContractGas({...request,account});
+        const estimateBlock=simBlock??(network===8453?maxApprovalBlock:undefined);
+        const estimated=await publicClient.estimateContractGas({...request,account,...(estimateBlock!==undefined?{blockNumber:estimateBlock}:{})});
         const gas=estimated*120n/100n;
         if(network===8453&&gas>16_000_000n)throw new Error('This batch is too large. Select fewer tokens and review again.');
         request.gas=gas;
-        if(engine)await engine.recheckBaseNativeBatch(publicClient as unknown as BaseNativeClient,batch,account);
+        if(engine)await engine.recheckBaseNativeBatch(publicClient as unknown as BaseNativeClient,batch,account,{minBlockNumber:maxApprovalBlock});
         const finalValuations=await executionValuations(rows);
         for(const q of rows)assertRefreshedQuoteValue(q.quality,quoteValueQuality(finalValuations.token(q),q.quote,preview.outputToken,preview.outputDecimals,finalValuations.outputPrice,q.quote.minimum),q.riskConsent);
         if(rows.some(q=>Date.now()-q.quote.quotedAt>QUOTE_TTL_MS))throw new Error('Quotes expired. Review fresh quotes.');
