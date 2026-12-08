@@ -59,3 +59,46 @@ test('fresh zero-custody, immutable runtime and actual post-state failures hold 
 test('pool pair corruption and canonical header changes never produce an eligible quote',async()=>{
  const e=environment();e.mode.wrongPoolLinks=true;await assert.rejects(createBaseNativeSweepSession(e.client,fixture.config).quote(request),/No verified native route/);e.mode.wrongPoolLinks=false;e.mode.wrongHeader=true;await assert.rejects(createBaseNativeSweepSession(e.client,fixture.config).quote(request),/snapshot changed/);
 });
+test('quoting pins a propagated lagged block, retries transient block-not-found, and never poisons session on failure',async()=>{
+ const e=environment(),now=BigInt(Math.floor(Date.now()/1000)),tipNum=67674010n,lagNum=67674000n;
+ const tipBlock={number:tipNum,hash:'0x'+'aa'.repeat(32),timestamp:now},lagBlock={number:lagNum,hash:'0x'+'bb'.repeat(32),timestamp:now-2n};
+ let failCodeCalls=2,blockNotFoundAlways=false,recheckTipRead=false;
+ const flakyClient={
+  ...e.client,
+  getBlock:async req=>{
+   if(!req?.blockNumber)return tipBlock;
+   if(req.blockNumber===lagNum)return lagBlock;
+   if(req.blockNumber===tipNum)return tipBlock;
+   throw Object.assign(new Error('Requested resource not found.'),{details:'block not found: 0x'+req.blockNumber.toString(16)});
+  },
+  getCode:async req=>{
+   if(blockNotFoundAlways||failCodeCalls>0){
+    if(!blockNotFoundAlways)failCodeCalls--;
+    throw Object.assign(new Error('Requested resource not found.'),{details:'block not found: 0x'+req.blockNumber.toString(16)});
+   }
+   return e.client.getCode(req);
+  },
+  multicall:async req=>{
+   if(req.blockNumber===tipNum)recheckTipRead=true;
+   return e.client.multicall(req);
+  },
+  simulateBlocks:async req=>e.client.simulateBlocks({...req,blockNumber:12345n}),
+ };
+ // 1. Persistent failure must NOT poison pending/pairCache on the same session.
+ const session=createBaseNativeSweepSession(flakyClient,fixture.config,{retryDelaysMs:[0,0]});
+ blockNotFoundAlways=true;
+ await assert.rejects(session.quote(request),/Requested resource not found/);
+ // 2. Once transient lag clears (still failing twice before succeeding), same session recovers cleanly at lagNum!
+ blockNotFoundAlways=false;
+ const q=await session.quote(request);
+ assert(q);
+ assert.equal(q.proof.blockNumber,lagNum);
+ assert.equal(q.proof.blockHash,lagBlock.hash);
+ assert(e.recorded.filter(r=>r.kind==='code').every(r=>r.blockNumber===lagNum));
+ // 3. Recheck must stay at tipNum (never step back behind a just-mined approval) and retry transient lag.
+ failCodeCalls=2;
+ const b=buildBaseNativeBatch([q],{account:user,deadline:now+250n});
+ const checked=await recheckBaseNativeBatch(flakyClient,b,user,{retryDelaysMs:[0,0]});
+ assert.equal(checked.block.number,tipNum);
+ assert.equal(recheckTipRead,true);
+});

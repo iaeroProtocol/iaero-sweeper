@@ -5,6 +5,7 @@ import { mainnet, base, arbitrum, optimism, polygon, bsc, avalanche, scroll, lin
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RainbowKitProvider, getDefaultConfig, darkTheme, lightTheme } from '@rainbow-me/rainbowkit';
 import { BrandThemeProvider, useBrandTheme } from '@/components/brand';
+import { withBlockNotFoundTransport } from '@/lib/base-rpc-retry.mjs';
 
 const alchemyKey = process.env.NEXT_PUBLIC_ALCHEMY_KEY;
 
@@ -13,8 +14,8 @@ const config = getDefaultConfig({
   projectId: process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || 'demo',
   chains: [base, mainnet, arbitrum, optimism, polygon, bsc, avalanche, scroll, linea],
   transports: {
-    [base.id]: http(
-      alchemyKey ? `https://base-mainnet.g.alchemy.com/v2/${alchemyKey}` : 'https://mainnet.base.org'
+    [base.id]: withBlockNotFoundTransport(
+      http(alchemyKey ? `https://base-mainnet.g.alchemy.com/v2/${alchemyKey}` : 'https://mainnet.base.org')
     ),
     [mainnet.id]: http(
       alchemyKey ? `https://eth-mainnet.g.alchemy.com/v2/${alchemyKey}` : 'https://eth.llamarpc.com'
