@@ -20,9 +20,9 @@ export async function verifyPagesGuard({projectRoot=root,output='.vercel/output/
   for (const [file,hash] of [['index.js',manifest.entrySha256],['iaero-next.mjs',manifest.nextSha256],['iaero-discovery.mjs',manifest.bundleSha256]]) {
     if (sha(await readFile(path.join(worker,file)))!==hash) throw new Error(`Pages output changed: ${file}`);
   }
-  for (const file of ['tokens/discover','0x/quote','coingecko/prices']) {
+  for (const file of ['tokens/discover','0x/quote','coingecko/prices','rpc/[chainId]']) {
     const fallback = await readFile(path.join(projectRoot,'src/app/api',file,'route.ts'),'utf8');
-    if (/process\.env|discoverTokens|sweeper-read-api|coingecko-read-api|\bfetch\s*\(/.test(fallback)
+    if (/process\.env|discoverTokens|sweeper-read-api|coingecko-read-api|rpc-read-api|\bfetch\s*\(/.test(fallback)
       || !/status:\s*503/.test(fallback)) throw new Error('Every keyed Next fallback must fail closed without provider access: '+file);
   }
   async function scan(directory) {

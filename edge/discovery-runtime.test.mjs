@@ -180,8 +180,8 @@ test('real Miniflare D1 gateway integration',{timeout:60000},async t=>{
       evidence.groups.push({name:'routing-and-origin',passed:true,unrelatedPassThrough:3});
     });
 
-    await run('24 concurrent requests across two real Worker isolates honor client6 and wallet3 minute caps',async()=>{
-      for(const [mode,expected] of [['client',6],['wallet',3]]){
+    await run('24 concurrent requests across two real Worker isolates honor client12 and wallet9 minute caps',async()=>{
+      for(const [mode,expected] of [['client',12],['wallet',9]]){
         await h.reset();const responses=await Promise.all(Array.from({length:24},(_,i)=>h.send({worker:i%2,
           ip:mode==='client'?'192.0.2.77':ipFor(i),account:mode==='wallet'?wallet:addr(2000+i),chainId:chains[i%9]})));
         const statuses=responses.map(r=>r.status);assert.equal(statuses.filter(s=>s===200).length,expected);assert.equal(statuses.filter(s=>s===429).length,24-expected);

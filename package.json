@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test --test-concurrency=2 src/lib/*.test.mjs edge/discovery-gateway.test.mjs edge/provider-budget.test.mjs edge/keyed-api-gateway.test.mjs scripts/*.test.mjs",
+    "test": "node --experimental-strip-types --test --test-concurrency=2 src/lib/*.test.mjs edge/discovery-gateway.test.mjs edge/provider-budget.test.mjs edge/keyed-api-gateway.test.mjs edge/rpc-api-gateway.test.mjs scripts/*.test.mjs",
     "check:release": "node scripts/check-release.mjs",
     "check:pages": "node scripts/verify-pages.mjs"
   },

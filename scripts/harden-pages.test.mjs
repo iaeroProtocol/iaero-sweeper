@@ -35,6 +35,9 @@ test('real edge bundle wraps original entry without modifying it; repeated harde
   assert.match(bundle,/INSERT INTO discovery_attempts/);
   assert.match(bundle,/ZERO_EX_API_KEY/);
   assert.match(bundle,/COINGECKO_API_KEY/);
+  assert.match(bundle,/ALCHEMY_API_KEY/);
+  assert.match(bundle,/\/api\/rpc\//);
+  assert.match(bundle,/rpc_usage/);
   assert.match(bundle,/provider_usage/);
   assert.doesNotMatch(bundle,/process\.env|\/Users\//);
   assert.deepEqual(await verifyPagesGuard({projectRoot:f.projectRoot}),manifest);

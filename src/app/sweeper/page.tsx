@@ -7,7 +7,7 @@ import { SweepDialog } from '@/components/sweep-dialog';
 import { AERO, SLIPPAGE_BPS, QUOTE_TTL_MS, exactAmount, minimumOutput, preserveMinimum, bind0xQuote, pendingKey, validatePending, matchesPending, pendingTransactionKind, walletReceiptOutput, isWalletRejection, isProvenNotSubmitted, mapBounded, sameAddress, type PendingSweep, type OutputToken } from '@/lib/sweep-guards';
 import type { BaseNativeQuote, BaseNativeConfig, BaseNativeClient } from '@/lib/base-native-sweep';
 import { independentPrice, currentIndependentPrice, assessQuoteValue, acceptValueRisk, quoteValueExecutable, assertRefreshedQuoteValue, type IndependentPrice, type QuoteValueQuality, type ValueRiskConsent } from '@/lib/sweep-value-quality';
-import { discoveryFailureMessage, discoveredTokenAddresses } from '@/lib/sweep-discovery-ui';
+import { discoveryFailureMessage, discoveredTokenAddresses, parseTokenInfoMulticallResults } from '@/lib/sweep-discovery-ui';
 import { inventoryHasDisplayPrice, isDisplayStock, sweepInventory } from '@/lib/sweep-inventory';
 import { bindSubmittedWalletRequest } from '@/lib/sweep-transaction-proof';
 import { acquireWalletWorkflow, createOwnedJournal, walletWorkflowKey, type WalletWorkflowLease } from '@/lib/wallet-workflow';
@@ -784,6 +784,7 @@ export default function TokenSweeperPage() {
   const contextKey = `${chainId}:${address?.toLowerCase() ?? ''}`;
   if (contextRef.current.key !== contextKey) contextRef.current = {key: contextKey, epoch: contextRef.current.epoch + 1};
   const scanEpoch = useRef(0);
+  const discoveredListCacheRef = useRef<Map<string, { addresses: Address[]; timestamp: number; partial: boolean }>>(new Map());
   const sendLock = useRef(false);
   const sweepDialogReturnRef = useRef<HTMLButtonElement | null>(null);
   const [journalError, setJournalError] = useState(false);
@@ -857,6 +858,8 @@ export default function TokenSweeperPage() {
   const [customAmounts, setCustomAmounts] = useState<Record<string, string>>({});
   
   const [outputToken, setOutputToken] = useState<OutputToken>('USDC');
+  const outputTokenRef = useRef<OutputToken>(outputToken);
+  outputTokenRef.current = outputToken;
   
   const [showQuotePreview, setShowQuotePreview] = useState(false);
   const [quotePreviewData, setQuotePreviewData] = useState<QuotePreviewData | null>(null);
@@ -930,20 +933,26 @@ export default function TokenSweeperPage() {
   // TOKEN SCANNING
   // ============================================================================
 
-  const scanWalletTokens = useCallback(async (forceRefresh = false) => {
+  const scanWalletTokens = useCallback(async (mode: boolean | 'balances' = false, options?: { preserveError?: boolean }) => {
     if (!address || !publicClient || !supportedChain) return;
     
+    const forceDiscovery = mode === true;
+    const refreshBalancesOnly = mode === 'balances';
+    const preserveError = Boolean(options?.preserveError);
+    const discoveryCacheKey = `${address.toLowerCase()}-${chainId}`;
     const captured = scope();
     const scanId = ++scanEpoch.current;
     const isCurrent = () => captured.key === contextRef.current.key && captured.epoch === contextRef.current.epoch && scanId === scanEpoch.current;
+    setLastScannedKey(`${address}-${chainId}`);
     setIsScanning(true);
     setDiscoveryNotice('');
-    setError(null);
+    if (!preserveError) setError(null);
     
     try {
       let rawTokens: RawTokenInfo[] | null = null;
+      let reuseAddresses: Address[] | null = null;
       
-      if (!forceRefresh) {
+      if (!forceDiscovery && !refreshBalancesOnly) {
         rawTokens = getCachedTokens(address, chainId);
         if (rawTokens) {
           console.log(`📦 Using cached tokens: ${rawTokens.length} tokens`);
@@ -958,6 +967,7 @@ export default function TokenSweeperPage() {
               setProgressStep(`Fetching ${missingManual.length} manual tokens...`);
               
               const manualInfos = await fetchTokenInfos(missingManual as Address[], address, publicClient);
+              if (!isCurrent()) return;
               const validManual = manualInfos.filter(t => t.balance > 0n);
               
               for (const t of validManual) {
@@ -979,16 +989,53 @@ export default function TokenSweeperPage() {
             }
           }
         }
+      } else if (refreshBalancesOnly) {
+        const previousCached = getCachedTokens(address, chainId);
+        const discovered = discoveredListCacheRef.current.get(discoveryCacheKey);
+        const freshDiscovered = discovered && Date.now() - discovered.timestamp < PRICE_CACHE_TTL ? discovered : null;
+        const known = new Set<string>();
+        if (freshDiscovered) {
+          for (const addr of freshDiscovered.addresses) known.add(addr.toLowerCase());
+          if (freshDiscovered.partial) {
+            setDiscoveryNotice('Some discovery services were unavailable. You can re-scan or add a missing token by address.');
+          }
+        }
+        if (previousCached) {
+          for (const token of previousCached) known.add(token.address.toLowerCase());
+        }
+        if (known.size > 0) {
+          known.add(config.usdc.toLowerCase());
+          known.add(config.weth.toLowerCase());
+          if (chainId === 8453) known.add(AERO.toLowerCase());
+          reuseAddresses = Array.from(known) as Address[];
+        }
+        clearTokenCache(address, chainId);
+        clearPriceCache(chainId);
+        console.log('🔄 Refreshing on-chain token balances after transaction');
       } else {
+        discoveredListCacheRef.current.delete(discoveryCacheKey);
         clearTokenCache(address, chainId);
         clearPriceCache(chainId);
         console.log('🔄 Force refresh - cleared token and price caches (spam list preserved)');
       }
       
       if (!rawTokens) {
-        setProgressStep('Fetching token list...');
-        
-        let tokenAddresses = await fetchTokenList(chainId, address);
+        let tokenAddresses: Address[];
+        if (reuseAddresses) {
+          tokenAddresses = [...reuseAddresses];
+        } else {
+          const recentDiscovery = !forceDiscovery ? discoveredListCacheRef.current.get(discoveryCacheKey) : undefined;
+          if (recentDiscovery && recentDiscovery.addresses.length > 0 && Date.now() - recentDiscovery.timestamp < 60_000) {
+            tokenAddresses = [...recentDiscovery.addresses];
+            if (recentDiscovery.partial) {
+              setDiscoveryNotice('Some discovery services were unavailable. You can re-scan or add a missing token by address.');
+            }
+          } else {
+            setProgressStep('Fetching token list...');
+            tokenAddresses = await fetchTokenList(chainId, address);
+            if (!isCurrent()) return;
+          }
+        }
         
         if (manualTokens.size > 0) {
           const manualAddrs = Array.from(manualTokens) as Address[];
@@ -1002,20 +1049,22 @@ export default function TokenSweeperPage() {
         }
         
         if (tokenAddresses.length === 0) {
+          if (!isCurrent()) return;
           setTokens([]);setSelectedTokens(new Set());setCustomAmounts({});
-          setError('No tokens found in wallet');
+          if (!preserveError) setError('No tokens found in wallet');
           return;
         }
         
         setProgressStep(`Checking ${tokenAddresses.length} tokens...`);
         
         const tokenInfos = await fetchTokenInfos(tokenAddresses, address, publicClient);
+        if (!isCurrent()) return;
         
         const validTokens = tokenInfos.filter(t => t.balance > 0n);
         
         if (validTokens.length === 0) {
           setTokens([]);setSelectedTokens(new Set());setCustomAmounts({});
-          setError('No swappable tokens found in wallet');
+          if (!preserveError) setError('No swappable tokens found in wallet');
           return;
         }
         
@@ -1040,6 +1089,7 @@ export default function TokenSweeperPage() {
       // Get spam lists: external GitHub list + user-hidden tokens
 
       const { addresses: externalSpam, patterns: externalPatterns } = await fetchExternalSpamList(chainId);
+      if (!isCurrent()) return;
       const userHidden = getUserHiddenTokens(chainId);
 
       // Combine spam sources
@@ -1235,7 +1285,7 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
       if (!isCurrent()) return;
       setTokens(enrichedTokens);
       // Only auto-select tokens with known prices
-      setSelectedTokens(new Set(enrichedTokens.filter(t => t.unitsVerified && t.valueUsd >= 0.10 && !sameAddress(t.address, outputAddress(outputToken))).map(t => t.address)));
+      setSelectedTokens(new Set(enrichedTokens.filter(t => t.unitsVerified && t.valueUsd >= 0.10 && !sameAddress(t.address, outputAddress(outputTokenRef.current))).map(t => t.address)));
       setCustomAmounts({});
       
     } catch (err: any) {
@@ -1303,7 +1353,9 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
     try { data=await res.json(); } catch { throw new Error('Token discovery returned an invalid response. Retry the scan.'); }
     checkScope(captured);
     const addresses=discoveredTokenAddresses(data);
-    if((data as {partial?:boolean}).partial)setDiscoveryNotice('Some discovery services were unavailable. You can re-scan or add a missing token by address.');
+    const partial=Boolean((data as {partial?:boolean}).partial);
+    if(partial)setDiscoveryNotice('Some discovery services were unavailable. You can re-scan or add a missing token by address.');
+    if(addresses.length>0)discoveredListCacheRef.current.set(`${wallet.toLowerCase()}-${chainId}`,{addresses,timestamp:Date.now(),partial});
     return addresses;
   }
 
@@ -1320,24 +1372,12 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
       {address:addr,abi:ERC20_ABI,functionName:'balanceOf',args:[wallet as Address]}
     ]),batchSize:50_000,allowFailure:true}))).flat();
 
-    return addresses.map((addr, i) => {
-      const symbolRes = results[i * 4];
-      const nameRes = results[i * 4 + 1];
-      const decimalsRes = results[i * 4 + 2];
-      const balanceRes = results[i * 4 + 3];
-      
-      return {
-        address: addr,
-        symbol: symbolRes.status === 'success' ? (symbolRes.result as string) : 'UNKNOWN',
-        name: nameRes.status === 'success' ? (nameRes.result as string) : 'Unknown Token',
-        decimals: decimalsRes.status === 'success' && Number(decimalsRes.result) <= 36 ? Number(decimalsRes.result) : 0,
-        unitsVerified: decimalsRes.status === 'success' && Number.isInteger(Number(decimalsRes.result)) && Number(decimalsRes.result) >= 0 && Number(decimalsRes.result) <= 36,
-        balance: balanceRes.status === 'success' ? (balanceRes.result as bigint) : 0n,
-        balanceFormatted: '0',
-        price: 0,
-        valueUsd: 0
-      };
-    });
+    return parseTokenInfoMulticallResults(addresses, results).map(info => ({
+      ...info,
+      balanceFormatted: '0',
+      price: 0,
+      valueUsd: 0
+    }));
   }
 
   async function fetchMarketPrices(
@@ -1659,7 +1699,7 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
       journal.clear();
       setError(kind==='replacement'?'The saved transaction was replaced or cancelled. Balances have been refreshed; review any remaining tokens.':receipt.status==='success'?'Transaction confirmed. Balances have been refreshed; review a new quote for any remaining tokens.':'Transaction reverted. No swap from this transaction was completed.');
       setRecoveryHash(''); setQuotePreviewData(null); setShowQuotePreview(false);
-      await scanWalletTokens(true);
+      await scanWalletTokens('balances', { preserveError: true });
     } catch(e:any) { if(captured.key===contextRef.current.key&&captured.epoch===contextRef.current.epoch)setError(e?.name==='TransactionReceiptNotFoundError'?'Transaction is still pending. Check again before sending another transaction.':e?.message||'Could not confirm this transaction.'); }
     finally {workflow?.release();sendLock.current=false;setIsReconciling(false);}
   };
@@ -1906,7 +1946,7 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
         setDetailedResults(results);setSwapResults({success,failed:results.filter(r=>r.status==='failed').length,skipped:skippedCount,pending:pendingCount,problem,walletRequest:pendingRecord?{label:pendingRecord.label,hash:pendingRecord.hash}:undefined,totalValue:received,totalOutput:formatUnits(totalRaw,preview.outputDecimals),outputToken:preview.outputToken,valuationAvailable:preview.outputPrice>0});setShowResultsModal(true);setIsProcessing(false);setProgressStep('');setQuotePreviewData(null);
       }
       workflow?.release();sendLock.current=false;
-      if(contextRef.current.key===captured.key&&contextRef.current.epoch===captured.epoch&&success>0&&!localStorage.getItem(pendingKey(account,network)))void scanWalletTokens(true);
+      if(contextRef.current.key===captured.key&&contextRef.current.epoch===captured.epoch&&success>0&&!localStorage.getItem(pendingKey(account,network)))void scanWalletTokens('balances');
     }
   },[address,publicClient,walletClient,quotePreviewData,pending,journalError,chainId,config,writeContractAsync,scanWalletTokens]);
 
@@ -2535,8 +2575,11 @@ const spamPatterns = externalPatterns.length > 0 ? externalPatterns : getSpamPat
                             } else {
                               console.warn(`⚠️ Token ${addr.slice(0, 10)}... has no balance`);
                             }
-                          } catch (err) {
+                          } catch (err: any) {
                             console.error('Failed to fetch token:', err);
+                            if (captured.key === contextRef.current.key && captured.epoch === contextRef.current.epoch) {
+                              setError(err?.message || 'Unable to read token balances from the network. Retry the scan.');
+                            }
                           }
                           setIsAddingToken(false);
                         }

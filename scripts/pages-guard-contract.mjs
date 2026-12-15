@@ -10,6 +10,9 @@ export const guardInputs = Object.freeze([
   'edge/solana-api-gateway.mjs', 'src/lib/solana-read-api.ts',
   'src/lib/solana-intent.ts', 'src/lib/solana-jupiter-idl.json',
   'src/app/api/solana/[operation]/route.ts',
+  'edge/rpc-api-gateway.mjs', 'edge/rpc-budget.mjs',
+  'edge/rpc-budget-schema.sql', 'src/lib/rpc-read-api.ts',
+  'src/app/api/rpc/[chainId]/route.ts',
 ]);
 export const guardVersion = 'shared-d1-v2';
 export const guardEntry = `// IAERO_KEYED_API_GUARD_V2 — mandatory shared admission before every keyed read.

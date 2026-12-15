@@ -14,7 +14,7 @@
  * is deliberately no development flag that can disable either requirement.
  *
  * Rolling limits, shared globally through one primary INSERT ... SELECT:
- * client 6/60s + 60/3600s; wallet across chains 3/60s + 30/3600s;
+ * client 12/60s + 60/3600s; wallet across chains 9/60s + 30/3600s;
  * global 120/3600s + 500/86400s. All time comes from SQLite unixepoch().
  * A failed/timed-out admission never calls the helper or reads its key bindings.
  * A late D1 write may consume a credit, conservatively; it cannot start providers.
@@ -47,7 +47,7 @@ export const DISCOVERY_PROVIDER_KEYS = Object.freeze([
 ]);
 
 export const DISCOVERY_LIMITS = Object.freeze({
-  clientMinute: 6, clientHour: 60, walletMinute: 3, walletHour: 30,
+  clientMinute: 12, clientHour: 60, walletMinute: 9, walletHour: 30,
   globalHour: 120, globalDay: 500, retentionSeconds: 172800,
   gateTimeoutMs: 1000, providerTimeoutMs: 8000, helperBudgetMs: 7800,
 });
@@ -58,11 +58,11 @@ INSERT INTO discovery_attempts (client_hash, wallet, chain_id, admitted_at)
 SELECT ?1, ?2, ?3, unixepoch()
 WHERE
   (SELECT count(*) FROM discovery_attempts INDEXED BY discovery_attempts_client_time
-    WHERE client_hash = ?1 AND admitted_at >= unixepoch() - 60) < 6
+    WHERE client_hash = ?1 AND admitted_at >= unixepoch() - 60) < 12
   AND (SELECT count(*) FROM discovery_attempts INDEXED BY discovery_attempts_client_time
     WHERE client_hash = ?1 AND admitted_at >= unixepoch() - 3600) < 60
   AND (SELECT count(*) FROM discovery_attempts INDEXED BY discovery_attempts_wallet_time
-    WHERE wallet = ?2 AND admitted_at >= unixepoch() - 60) < 3
+    WHERE wallet = ?2 AND admitted_at >= unixepoch() - 60) < 9
   AND (SELECT count(*) FROM discovery_attempts INDEXED BY discovery_attempts_wallet_time
     WHERE wallet = ?2 AND admitted_at >= unixepoch() - 3600) < 30
   AND (SELECT count(*) FROM discovery_attempts INDEXED BY discovery_attempts_time

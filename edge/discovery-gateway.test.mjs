@@ -126,27 +126,27 @@ if (!isMainThread) {
   test('normalized wallet/IPv6 and IPv4-mapped IPv6 share durable identity; raw IP is never stored',async()=>{
     const s=setup();try {
       const variants=['2001:DB8:0:0:0:0:0:1','2001:db8::1'];
-      for(let i=0;i<6;i++)assert.equal((await s.gate(request({ip:variants[i%2],account:address(1000+i)}),s.env)).status,200);
+      for(let i=0;i<12;i++)assert.equal((await s.gate(request({ip:variants[i%2],account:address(1000+i)}),s.env)).status,200);
       assertGuard(await s.gate(request({ip:variants[0],account:address(2000)}),s.env),429,'denied');
       const rows=s.sqlite.prepare('SELECT client_hash,wallet,chain_id,admitted_at FROM discovery_attempts').all();
       assert.equal(new Set(rows.map(r=>r.client_hash)).size,1);assert.match(rows[0].client_hash,/^[0-9a-f]{64}$/);
       assert(!JSON.stringify(rows).includes('2001:'));assert(!JSON.stringify(rows).includes('192.0.2'));
       assert.equal(await clientHash('192.0.2.1'),await clientHash('::ffff:192.0.2.1'));
       const mixed='0x'+('Ab'.repeat(20));
-      for(let i=0;i<3;i++)assert.equal((await s.gate(request({ip:ipFor(50+i),account:i%2?mixed.toLowerCase():mixed,chainId:chains[i]}),s.env)).status,200);
+      for(let i=0;i<9;i++)assert.equal((await s.gate(request({ip:ipFor(50+i),account:i%2?mixed.toLowerCase():mixed,chainId:chains[i%chains.length]}),s.env)).status,200);
       assert.equal((await s.gate(request({ip:ipFor(60),account:mixed.toLowerCase(),chainId:'59144'}),s.env)).status,429);
       assert.equal(s.state.seen.at(-1).params.get('wallet'),mixed.toLowerCase());
     }finally{s.close();}
   });
 
-  test('client minute6 and wallet minute3 limits cannot be bypassed by wallet/IP/chain rotation',async()=>{
+  test('client minute12 and wallet minute9 limits cannot be bypassed by wallet/IP/chain rotation',async()=>{
     const s=setup();try {
-      for(let i=0;i<6;i++)assert.equal((await s.gate(request({account:address(500+i),chainId:chains[i]}),s.env)).status,200);
+      for(let i=0;i<12;i++)assert.equal((await s.gate(request({account:address(500+i),chainId:chains[i%chains.length]}),s.env)).status,200);
       const before=s.state.keyReads;const denied=await s.gate(request({account:address(999),chainId:'59144'}),s.env);
       assertGuard(denied,429,'denied');assert.equal(denied.headers.get('retry-after'),'60');assert.equal(s.state.keyReads,before);
-      for(let i=0;i<3;i++)assert.equal((await s.gate(request({ip:ipFor(i),account:wallet,chainId:chains[i]}),s.env)).status,200);
+      for(let i=0;i<9;i++)assert.equal((await s.gate(request({ip:ipFor(i),account:wallet,chainId:chains[i%chains.length]}),s.env)).status,200);
       assertGuard(await s.gate(request({ip:ipFor(99),account:wallet,chainId:'59144'}),s.env),429,'denied');
-      assert.equal(s.state.calls,9);assert.equal(s.sqlite.prepare('SELECT count(*) n FROM discovery_attempts').get().n,9);
+      assert.equal(s.state.calls,21);assert.equal(s.sqlite.prepare('SELECT count(*) n FROM discovery_attempts').get().n,21);
     }finally{s.close();}
   });
 
@@ -260,15 +260,16 @@ if (!isMainThread) {
       assert.equal(s.sqlite.prepare('SELECT count(*) n FROM discovery_attempts WHERE admitted_at >= unixepoch()-60').get().n,1);
       const broken={prepare(sql){if(sql.trimStart().startsWith('DELETE'))throw Error('cleanup unavailable');return s.db.prepare(sql);}};
       assertGuard(await s.gate(request({ip:ipFor(90)}),{...s.env,DISCOVERY_DB:broken},ctx),200,'admitted');await Promise.all(jobs);
-      assertGuard(await s.gate(request({ip:ipFor(91)}),s.env,ctx),200,'admitted');await Promise.all(jobs);const count=jobs.length;
-      assertGuard(await s.gate(request({ip:ipFor(92)}),s.env,ctx),429,'denied');assert.equal(jobs.length,count);
+      for(let i=0;i<7;i++){assertGuard(await s.gate(request({ip:ipFor(91+i)}),s.env,ctx),200,'admitted');await Promise.all(jobs);}
+      const count=jobs.length;
+      assertGuard(await s.gate(request({ip:ipFor(120)}),s.env,ctx),429,'denied');assert.equal(jobs.length,count);
     }finally{s.close();}
   });
 
   test('two independent handler isolates race one shared SQLite primary without exceeding client/wallet/global limits',async()=>{
     const dir=await mkdtemp(join(tmpdir(),'iaero-discovery-gate-'));
     try {
-      for(const [mode,expected] of [['client',6],['wallet',3],['global',2]]) {
+      for(const [mode,expected] of [['client',12],['wallet',9],['global',2]]) {
         const path=join(dir,mode+'.sqlite');const store=localD1(path);
         if(mode==='global')seed(store,118,{age:120});store.close();
         const workers=[0,1].map(index=>new Worker(new URL(import.meta.url),{workerData:{path,mode,index}}));
