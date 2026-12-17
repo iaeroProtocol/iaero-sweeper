@@ -41,13 +41,14 @@ logs and add partial, complete, providers[{provider,status,reason,count,pages}],
 budgetMs and limitations. Five provider slots are reported; configured jobs start
 concurrently. Alchemy uses server ALCHEMY_API_KEY / ALCHEMY_KEY first, with legacy
 NEXT_PUBLIC fallback, and sequential pagination <=10 pages. Retired unauthenticated
-1inch v1.2, unkeyed Ankr (requires ANKR_API_KEY) and unkeyed Etherscan V2 chains
-report not-configured without network calls; keyless Routescan (Avalanche) and
-optional keyed Moralis / explorers remain active with a 2500ms secondary timeout
-when Alchemy is configured. All jobs share one 7800ms deadline.
+1inch v1.2, retired unauthenticated Ankr and unkeyed Etherscan V2 chains report
+not-configured without network calls (preserving the 12-request keyed gateway cap:
+Alchemy 10 + Moralis 1 + explorer 1); keyless Routescan (Avalanche) and optional
+keyed Moralis / explorers remain active with a 2500ms secondary timeout when Alchemy
+is configured. All jobs share one 7800ms deadline.
 Timeout/failure/incomplete pages or zero configured providers preserve successful
 token candidates and set partial.
-Ankr/Moralis next-page markers and explorer1000-row cap report PAGE_LIMIT.
+Moralis next-page markers and explorer 1000-row cap report PAGE_LIMIT.
 Combined candidates are case-normalized, unique, address-validated and bounded10000.
 Discovery balances only select candidates; frontend must re-read current balances/
 metadata/routes. Complete means configured bounded jobs finished, not proof that

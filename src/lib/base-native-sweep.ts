@@ -28,7 +28,7 @@ const encode=(functionName:string,args:readonly unknown[]=[])=>encodeFunctionDat
 async function bounded<T,R>(items:readonly T[],fn:(x:T)=>Promise<R>){let next=0;const out:R[]=new Array(items.length);await Promise.all(Array.from({length:Math.min(4,items.length)},async()=>{while(next<items.length){const i=next++;out[i]=await fn(items[i]);}}));return out;}
 function pins(config:BaseNativeConfig){
  const result:Record<string,Hash>={[BASE_NATIVE.router]:BASE_NATIVE.routerHash,[BASE_NATIVE.multicall]:BASE_NATIVE.multicallHash,[BASE_NATIVE.quoter]:config.quoterRuntimeHash,[BASE_NATIVE.registry]:config.registryRuntimeHash};
- require(addr(config.paymentsLibrary?.address)&&same(config.paymentsLibrary.address,BASE_NATIVE.paymentsLibrary)&&hashOk(config.paymentsLibrary?.runtimeHash),'Verified PaymentsLib runtime is required for the existing 5bps fee');
+ require(addr(config.paymentsLibrary?.address)&&same(config.paymentsLibrary.address,BASE_NATIVE.paymentsLibrary)&&hashOk(config.paymentsLibrary?.runtimeHash),'Verified PaymentsLib runtime is required for the existing 5 bps fee');
  for(const [a,h]of Object.entries({...config.linkedRuntimePins,[config.paymentsLibrary.address]:config.paymentsLibrary.runtimeHash})){require(addr(a)&&hashOk(h),'Invalid linked runtime pin');require(!result[a.toLowerCase()]||same(result[a.toLowerCase()],h),'Conflicting runtime pin');result[a.toLowerCase()]=h;}
  for(const h of Object.values(result))require(hashOk(h),'Missing verified native runtime pin');return result;
 }

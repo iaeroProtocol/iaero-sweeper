@@ -720,7 +720,7 @@ export default function SolanaSweeperPage() {
                   </p>
                 </div>
                 <div className="bg-slate-900/50 rounded-lg p-3">
-                  <p className="text-xs text-slate-400">Quoted output (net5bps fee)</p>
+                  <p className="text-xs text-slate-400">Quoted output (net 5 bps fee)</p>
                   <p className="text-lg font-bold text-purple-400">
                     {formatNumber(quotePreviewData.quotes.filter(q => q.selected).reduce((sum, q) => sum + Number(q.quote.outAmount) / 10 ** quotePreviewData.outputDecimals, 0), 6)} {quotePreviewData.outputToken === 'SOL' ? 'WSOL' : 'USDC'}
                   </p>
@@ -747,7 +747,7 @@ export default function SolanaSweeperPage() {
               </div>
             </div>
             
-            <p className="px-4 text-xs text-slate-400">The0.05% platform fee is included. SOL pays network fees and any required output token account rent.</p>
+            <p className="px-4 text-xs text-slate-400">The 0.05% platform fee is included. SOL pays network fees and any required output token account rent.</p>
             {/* Quote List */}
             <div className="overflow-y-auto max-h-[400px] p-4">
               <table className="w-full">
@@ -1188,7 +1188,7 @@ export default function SolanaSweeperPage() {
                     <button
                       onClick={() => setOutputToken('SOL')}
                       disabled={!capability?.outputs.some(o => o.mint === SOLANA_TOKENS.SOL && o.ready) || isProcessing}
-                      title="Wrapped SOL requires an existing verified5bps fee token account"
+                      title="Wrapped SOL requires an existing verified 5 bps fee token account"
                       className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
                         outputToken === 'SOL'
                           ? 'bg-purple-600 text-white'

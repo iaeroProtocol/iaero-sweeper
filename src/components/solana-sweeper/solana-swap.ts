@@ -157,7 +157,7 @@ async function serverRead(operation:string, body?:unknown):Promise<any>{
 export async function getSolanaStatus():Promise<SolanaStatus>{return serverRead('status');}
 export async function discoverSolanaTokens(wallet:string,_minimumValueUsd=0,onNotice?:(notice:string)=>void):Promise<SolanaTokenInfo[]>{
  const data=await serverRead('discover',{wallet});if(!Array.isArray(data.tokens))throw new Error('Solana discovery is unavailable.');
- if(data.partial)onNotice?.('Scan reached its bounded300-holding limit. Additional holdings may be present; this is a partial inventory.');
+ if(data.partial)onNotice?.('Scan reached its bounded 300-holding limit. Additional holdings may be present; this is a partial inventory.');
  return data.tokens.map((t:any)=>({...t,balance:BigInt(t.balance),balanceFormatted:(Number(t.balance)/10**t.decimals).toLocaleString(undefined,{maximumFractionDigits:Math.min(t.decimals,8)})}));
 }
 export async function getJupiterQuote(inputMint:string,outputMint:string,amount:bigint,slippageBps=100,wallet?:string):Promise<JupiterQuote|null>{
