@@ -1633,7 +1633,7 @@ export default function SolanaSweeperPage() {
             <RefreshCw className="w-6 h-6 text-pink-400 mb-2" />
             <h3 className="font-medium text-white mb-1">Protected Minimum</h3>
             <p className="text-sm text-slate-400">
-              The reviewed1% slippage minimum stays fixed. Higher price impact needs explicit acceptance.
+              The reviewed 1% slippage minimum stays fixed. Higher price impact needs explicit acceptance.
             </p>
           </div>
         </div>

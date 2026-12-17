@@ -70,7 +70,7 @@ export async function handleSolanaRequest(operation: SolanaOperation, parsed: un
     // These bindings are read only after the outer shared D1 admission and pure parsing.
     const key=env.HELIUS_API_KEY;
     const feeWallet=env.SOLANA_PLATFORM_FEE_WALLET || env.NEXT_PUBLIC_PLATFORM_FEE_WALLET;
-    if(typeof key!=='string'||!key||feeWallet!==SOLANA_FEE_WALLET)return fail(503,'SOLANA_CONFIG_UNAVAILABLE','Solana is disabled until the existing server RPC and5bps fee wallet are configured.');
+    if(typeof key!=='string'||!key||feeWallet!==SOLANA_FEE_WALLET)return fail(503,'SOLANA_CONFIG_UNAVAILABLE','Solana is disabled until the existing server RPC and 5 bps fee wallet are configured.');
     const rpcUrl=new URL('https://mainnet.helius-rpc.com/');rpcUrl.searchParams.set('api-key',key);
     const safeFetch=async(url:string,init:RequestInit):Promise<Response>=>{try{return await fetchImpl(url,init);}catch{throw new ReadFailure(503,'SOLANA_PROVIDER_UNAVAILABLE');}};
     const rpc=async(calls:{method:string;params:any}[]):Promise<any[]>=>{
@@ -84,7 +84,7 @@ export async function handleSolanaRequest(operation: SolanaOperation, parsed: un
       const atas=OUTPUTS.map(m=>associatedToken(feeWallet,m));
       const [genesis,state]=await rpc([{method:'getGenesisHash',params:[]},{method:'getMultipleAccounts',params:[[...OUTPUTS,...atas],{encoding:'base64',commitment:'confirmed'}]}]);
       if(genesis!==SOLANA_MAINNET||!object(state)||!Array.isArray(state.value)||state.value.length!==4)throw new ReadFailure(503,'SOLANA_NETWORK_INVALID');
-      const outputs=OUTPUTS.map((mint,i)=>{try{verifyMint(state.value[i],i===0?6:9);verifyClassicAccount(state.value[i+2],mint,feeWallet);return {mint,ready:true};}catch{return {mint,ready:false,reason:'Existing5bps fee token account is missing or invalid. Initialization requires separate operator review.'};}});
+      const outputs=OUTPUTS.map((mint,i)=>{try{verifyMint(state.value[i],i===0?6:9);verifyClassicAccount(state.value[i+2],mint,feeWallet);return {mint,ready:true};}catch{return {mint,ready:false,reason:'Existing 5 bps fee token account is missing or invalid. Initialization requires separate operator review.'};}});
       return {status:200,data:{ready:outputs.some(x=>x.ready),network:SOLANA_MAINNET,feeBps:5,outputs,reason:outputs.some(x=>x.ready)?null:'Solana is disabled: no verified existing fee token account. No account will be created by this app.'}};
     }
     if(operation==='discover') {

@@ -36,13 +36,17 @@ NO_ROUTE_FOR_AMOUNT, TOKEN_NOT_SUPPORTED, QUOTE_REQUEST_REJECTED,
 INVALID_EXECUTABLE_QUOTE, QUOTE_TIMEOUT. No raw errors, URLs or keys are returned.
 Every quote has an8000ms total budget and bounded JSON body; no result caching.
 
-Discovery inputs: supportedchainId and wallet only. Results preserve tokens/count/
+Discovery inputs: supported chainId and wallet only. Results preserve tokens/count/
 logs and add partial, complete, providers[{provider,status,reason,count,pages}],
-budgetMs and limitations. Five independent provider jobs start concurrently. Alchemy
-uses serverALCHEMY_API_KEY /ALCHEMY_KEY first, with legacyNEXT_PUBLIC fallback,
-and sequential pagination<=10pages. Other original provider sources remain1inch,
-Ankr, block explorer and optionalMoralis. All jobs share one7800ms deadline.
-Timeout/failure/incomplete pages preserve successful token candidates and setpartial.
+budgetMs and limitations. Five provider slots are reported; configured jobs start
+concurrently. Alchemy uses server ALCHEMY_API_KEY / ALCHEMY_KEY first, with legacy
+NEXT_PUBLIC fallback, and sequential pagination <=10 pages. Retired unauthenticated
+1inch v1.2, unkeyed Ankr (requires ANKR_API_KEY) and unkeyed Etherscan V2 chains
+report not-configured without network calls; keyless Routescan (Avalanche) and
+optional keyed Moralis / explorers remain active with a 2500ms secondary timeout
+when Alchemy is configured. All jobs share one 7800ms deadline.
+Timeout/failure/incomplete pages or zero configured providers preserve successful
+token candidates and set partial.
 Ankr/Moralis next-page markers and explorer1000-row cap report PAGE_LIMIT.
 Combined candidates are case-normalized, unique, address-validated and bounded10000.
 Discovery balances only select candidates; frontend must re-read current balances/
